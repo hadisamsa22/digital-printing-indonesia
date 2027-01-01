@@ -1,0 +1,49 @@
+name: dpi
+x-dasar: &dasar
+  image: dpi:${VERSI}
+  network_mode: host
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: &log {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+services:
+  db:
+    image: mariadb:10.11
+    network_mode: host
+    restart: unless-stopped
+    command: ["--bind-address=127.0.0.1","--port=3306","--innodb-buffer-pool-size=768M","--max-connections=400","--skip-log-bin","--character-set-server=utf8mb4","--collation-server=utf8mb4_unicode_ci"]
+    environment: {MARIADB_ROOT_HOST: localhost, MARIADB_ROOT_PASSWORD_FILE: /rahasia/root, TZ: "${ZONA}"}
+    volumes: ["./rahasia/root:/rahasia/root:ro","./rahasia/awal.sql:/docker-entrypoint-initdb.d/awal.sql:ro","data:/var/lib/mysql"]
+    healthcheck: {test: ["CMD","healthcheck.sh","--connect","--innodb_initialized"], interval: 5s, timeout: 5s, retries: 30, start_period: 60s}
+    logging: *log
+  pekerja:
+    <<: *dasar
+    command: ["node","src/pekerja.js"]
+    environment: {ALAMAT_PANEL: "https://panel.${DOMAIN}"}
+    env_file: [./rahasia/umum.env, ./rahasia/pekerja.env]
+    depends_on: {db: {condition: service_healthy}}
+  web:
+    <<: *dasar
+    env_file: [./rahasia/umum.env, ./rahasia/web.env]
+    depends_on: {db: {condition: service_healthy}, pekerja: {condition: service_started}}
+  penagih:
+    <<: *dasar
+    command: ["node","src/penagih.js"]
+    env_file: [./rahasia/umum.env, ./rahasia/web.env]
+    depends_on: {db: {condition: service_healthy}, pekerja: {condition: service_started}}
+  panel:
+    <<: *dasar
+    command: ["node","src/panel.js"]
+    environment: {CEK_ALAMAT: "${DOMAIN},panel.${DOMAIN}"}
+    env_file: [./rahasia/panel.env]
+    volumes: ["./status:/status:ro"]
+    depends_on: {db: {condition: service_healthy}, pekerja: {condition: service_started}}
+  caddy:
+    image: caddy:2-alpine
+    environment: {DOMAIN: "${DOMAIN}"}
+    network_mode: host
+    restart: unless-stopped
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro","caddy:/data"]
+    logging: *log
+volumes: {data: {}, caddy: {}}
